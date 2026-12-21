@@ -1,0 +1,14 @@
+.DS_Store
+
+.gcs_entries
+
+build/
+
+.vscode/
+
+__pycache__/
+
+*.provisionprofile
+*.p12
+*.mobileprovision
+.env

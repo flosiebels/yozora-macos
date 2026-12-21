@@ -1,0 +1,3 @@
+[submodule "yozora"]
+	path = yozora
+	url = https://github.com/flosiebels/yozora.git

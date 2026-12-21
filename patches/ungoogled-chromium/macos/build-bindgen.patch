@@ -1,0 +1,60 @@
+--- a/tools/rust/build_bindgen.py
++++ b/tools/rust/build_bindgen.py
+@@ -45,10 +45,7 @@ from build import (
+ from update import RmTree
+ 
+ BINDGEN_GIT_VERSION = BINDGEN_REVISION
+-BINDGEN_GIT_REPO = (
+-    'https://chromium.googlesource.com/external/'
+-    + 'github.com/rust-lang/rust-bindgen'
+-)
++BINDGEN_GIT_REPO = 'https://github.com/rust-lang/rust-bindgen'
+ 
+ BINDGEN_SRC_DIR = os.path.join(
+     THIRD_PARTY_DIR, 'rust-toolchain-intermediate', 'bindgen-src'
+@@ -93,16 +90,7 @@ def RunCargo(cargo_args):
+     if sys.platform.startswith('linux'):
+         ncursesw_dir = FetchNcurseswLibrary()
+ 
+-    llvm_dir = RUST_HOST_LLVM_INSTALL_DIR
+-
+-    if not os.path.exists(os.path.join(llvm_dir, 'bin', f'llvm-config{EXE}')):
+-        print(
+-            f'Missing llvm-config in {llvm_dir}. This '
+-            f'script expects to be run after build_rust.py is run as '
+-            f'the build_rust.py script produces the LLVM libraries that '
+-            f'are needed here.'
+-        )
+-        sys.exit(1)
++    llvm_dir = os.path.join(THIRD_PARTY_DIR, 'llvm-build', 'Release+Asserts')
+ 
+     env = GetHostCargoEnv()
+ 
+@@ -180,7 +168,7 @@ def main():
+     install_dir = os.path.join(RUST_TOOLCHAIN_OUT_DIR)
+     print(f'Installing bindgen to {install_dir} ...')
+ 
+-    llvm_dir = RUST_HOST_LLVM_INSTALL_DIR
++    llvm_dir = os.path.join(THIRD_PARTY_DIR, 'llvm-build', 'Release+Asserts')
+     shutil.copy(
+         os.path.join(build_dir, RustTargetTriple(), 'release', f'bindgen{EXE}'),
+         os.path.join(install_dir, 'bin'),
+--- a/tools/rust/host_tools.py
++++ b/tools/rust/host_tools.py
+@@ -23,10 +23,14 @@ import sys
+ from build_rust import (
+     CARGO_HOME_DIR,
+     GetMacSdkPath,
+-    RUST_HOST_LLVM_INSTALL_DIR,
+     RustTargetTriple,
+ )
+-from update_rust import RUST_TOOLCHAIN_OUT_DIR
++from update_rust import RUST_TOOLCHAIN_OUT_DIR, THIRD_PARTY_DIR
++
++# Use the prebuilt LLVM toolchain instead of the one built by build_rust.py.
++RUST_HOST_LLVM_INSTALL_DIR = os.path.join(
++    THIRD_PARTY_DIR, 'llvm-build', 'Release+Asserts'
++)
+ 
+ # Get variables and helpers from Clang update script
+ sys.path.append(
