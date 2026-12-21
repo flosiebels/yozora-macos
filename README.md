@@ -36,6 +36,12 @@ native test suite, WebUI resources, and integration objects. It also checks
 the GN header dependencies. To smoke-test a complete release build, run
 `node yozora/yozora/check.mjs build/src/out/Release/Yozora.app`.
 
+For visual regression tests, run `./build.sh -m release check compare` with
+Chrome installed and a full browser submodule history. Reference UI modules
+come from Git and their locked npm dependencies are installed in a temporary
+directory. The test reports mismatched frames and timing data under
+`build/visual-diffs`. Set `CHROME_BIN` to select a different Chrome executable.
+
 ## Source changes
 
 Edit new files directly in `yozora/chromium/` and sync with `./build.sh mount`.

@@ -19,10 +19,11 @@
 #   toolchain  the compiler, Rust and Node the build uses
 #   configure  write the build flags and generate the build files
 #   check      compile the native UI objects and run workspace tests
+#   compare    compare the checked window and pages with the archived UI
 #   compile    build the browser and resume any previous work
-#   all        every stage above, in order
+#   all        setup fetch deps patch icon toolchain configure compile
 #
-# And two that are not part of `all`:
+# After compiling
 #
 #   run        start what was built, on a profile of its own
 #   package    sign what was built, have it notarized, make a disk image
@@ -66,7 +67,7 @@ arch=arm64
 sdk=""
 
 usage() {
-  sed -n '3,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '3,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -340,6 +341,17 @@ stage_check() {
   "./$out/yozora_state_tests"
 }
 
+stage_compare() {
+  local preview="$src/$out/yozora_frame_preview"
+  [[ -x "$preview" ]] || {
+    echo 'Build the UI preview with the check stage before comparing the interface.' >&2
+    exit 1
+  }
+  YOZORA_SRC="$src" YOZORA_OUT="$src/$out" \
+    YOZORA_PREVIEW="${YOZORA_PREVIEW:-$root/build/visual-diffs}" \
+    node "$source_repo/devutils/tests/visual/compare.mjs"
+}
+
 stage_compile() {
   stage_mount
   cd "$src"
@@ -382,7 +394,7 @@ run_stage() {
   local name="$1"
   echo "==> $name ($mode, $arch)"
   case "$name" in
-    setup | fetch | deps | upstream | patch | mount | finish | icon | ui | toolchain | configure | check | compile | run | package) "stage_$name" ;;
+    setup | fetch | deps | upstream | patch | mount | finish | icon | ui | toolchain | configure | check | compare | compile | run | package) "stage_$name" ;;
     *) echo "Unknown stage: $name" >&2; exit 2 ;;
   esac
 }
