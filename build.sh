@@ -10,6 +10,7 @@
 #   fetch      the Chromium source at the version ungoogled-chromium is on
 #   remote-check   prepare and verify source on a trusted Linux SSH host
 #   remote-source  import that source instead of fetch deps patch
+#   remote-clang   prepare a development code generation worker (arm64 only)
 #   deps       what Yozora adds to that source from elsewhere (uBlock Origin)
 #   patch      prune binaries, apply the patches, substitute domains
 #   mount      sync Yozora source files after editing the core checkout
@@ -69,7 +70,7 @@ arch=arm64
 sdk=""
 
 usage() {
-  sed -n '3,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '3,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -129,6 +130,14 @@ stage_remote_check() {
 
 stage_remote_source() {
   python3 "$root/devutils/remote_prepare.py" --arch "$arch" --output "$src"
+}
+
+stage_remote_clang() {
+  [[ "$mode" == dev && "$arch" == arm64 && -n "${YOZORA_CODEGEN:-}" ]] || {
+    echo 'Set YOZORA_CODEGEN to a trusted SSH host for an arm64 dev build.' >&2
+    exit 2
+  }
+  python3 "$root/devutils/remote_codegen.py" --prepare
 }
 
 stage_fetch() {
@@ -294,6 +303,9 @@ write_flags() {
       -e '/^use_thin_lto=true$/d' \
       "$flags"
     echo 'enable_precompiled_headers=false' >> "$flags"
+    if [[ "$arch" == arm64 && -n "${YOZORA_CODEGEN:-}" ]]; then
+      echo 'cc_wrapper = "python3 ../../../../devutils/remote_codegen.py"' >> "$flags"
+    fi
   fi
   if [[ -n "$sdk" ]]; then
     # The SDK has to be reached from inside the build directory.
@@ -371,7 +383,16 @@ stage_compile() {
     { echo "Run the icon stage first: the picture of Yozora's icons is not in the source." >&2; exit 1; }
   # Only the browser. Upstream also builds chromedriver, which it ships and
   # Yozora does not.
-  python3 "$root/devutils/run_ninja.py" -C "$out" chrome
+  local -a compile=(python3 "$root/devutils/run_ninja.py" -C "$out" chrome)
+  if [[ "$mode" == dev && "$arch" == arm64 && -n "${YOZORA_CODEGEN:-}" ]]; then
+    grep -Fqx 'cc_wrapper = "python3 ../../../../devutils/remote_codegen.py"' "$out/args.gn" || {
+      echo 'Run configure with YOZORA_CODEGEN set to enable development offloading.' >&2
+      exit 2
+    }
+    python3 "$root/devutils/remote_codegen.py" --build "${compile[@]}"
+  else
+    "${compile[@]}"
+  fi
 }
 
 stage_run() {
@@ -406,6 +427,7 @@ run_stage() {
   case "$name" in
     remote-check) stage_remote_check ;;
     remote-source) stage_remote_source ;;
+    remote-clang) stage_remote_clang ;;
     setup | fetch | deps | upstream | patch | mount | finish | icon | ui | toolchain | configure | check | compare | compile | run | package) "stage_$name" ;;
     *) echo "Unknown stage: $name" >&2; exit 2 ;;
   esac
