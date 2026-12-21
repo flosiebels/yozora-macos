@@ -4,23 +4,32 @@
 #
 #   scripts/release.sh
 #
-# Takes the disk image of the version in yozora/yozora/version.txt, signs it with
-# the update key in the login keychain, writes the feed that installed
-# browsers read (appcast.xml), and uploads both as a draft release. Nothing
-# reaches an installed browser until the draft is published on GitHub: the
-# feed's address is the one of the newest published release.
+# With no argument, sign the update with the existing Sparkle key and
+# include its verified feed in the draft. The feed address uses GitHub's
+# latest release. Publish only after verifying the draft and assets.
 #
+#   scripts/release.sh --direct
+#
+# This explicit mode prepares a standalone, Apple-notarized ZIP download.
+# It never generates a feed, signs an update or marks a release as latest.
+# Keep --latest=false when publishing a direct download to preserve the
+# existing update feed. Restore the original key to offer automatic updates.
+#
+#   YOZORA_ASSET_FORMAT   dmg (default) or zip
+#   YOZORA_RELEASE_NOTES  a file to use instead of generated notes
+#   YOZORA_SPARKLE_ACCOUNT  named Sparkle account (default ed25519)
 #   YOZORA_REPO           the repository to release in. Without it,
 #                         flosiebels/yozora.
 #   YOZORA_DOWNLOAD_FROM  where the feed says the disk image is. Without it,
 #                         the release's own address. For trying an update
 #                         from a folder served on this Mac.
-#   YOZORA_UPLOAD=0       write the feed, upload nothing.
+#   YOZORA_UPLOAD=0       stage local files only.
 
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 core="${YOZORA_CORE:-$root/yozora}"
+export PATH="$root/build/venv/bin:$PATH"
 repo="${YOZORA_REPO:-flosiebels/yozora}"
 version="$(tr -d '[:space:]' < "$core/yozora/version.txt")"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
@@ -28,38 +37,77 @@ version="$(tr -d '[:space:]' < "$core/yozora/version.txt")"
 tag="v$version"
 chromium="$(tr -d '[:space:]' < "$core/ungoogled-chromium/chromium_version.txt")"
 
-images=("$root/build/Yozora-$version-"*.dmg)
+direct=0
+if [[ "${1:-}" == --direct ]]; then
+  direct=1
+  shift
+fi
+(( $# == 0 )) || { echo "Usage: scripts/release.sh [--direct]" >&2; exit 2; }
+format="${YOZORA_ASSET_FORMAT:-dmg}"
+(( direct )) && format=zip
+[[ "$format" == dmg || "$format" == zip ]] ||
+  { echo "Unsupported release format" >&2; exit 2; }
+
+images=("$root/build/Yozora-$version-"*."$format")
 [[ -f "${images[0]}" ]] ||
-  { echo "No disk image of $version in build: run ./build.sh -m release package." >&2; exit 1; }
-
+  { echo "No $format for $version. Run the release package stage." >&2; exit 1; }
+revision="$(git -C "$core" rev-parse --verify HEAD)"
 if [[ "${YOZORA_UPLOAD:-1}" == 1 ]]; then
-  # The release repo and its default branch can be different from the
-  # platform checkout. Anchor the draft to the exact browser revision.
-  revision="$(git -C "$core" rev-parse --verify HEAD)"
-  git -C "$core" diff --quiet HEAD -- ||
+  [[ -z "$(git -C "$core" status --porcelain --untracked-files=normal)" ]] ||
     { echo "Commit the browser source before uploading a release." >&2; exit 1; }
-  for image in "${images[@]}"; do
-    codesign --verify --strict "$image"
-    xcrun stapler validate "$image"
-  done
+  [[ -z "${YOZORA_DOWNLOAD_FROM:-}" ]] ||
+    { echo "Test URLs are only valid with YOZORA_UPLOAD=0." >&2; exit 1; }
 fi
-sparkle="$("$root/scripts/sparkle.sh")"
-if [[ "$("$sparkle/bin/generate_keys" -p)" != "$(tr -d '[:space:]' < "$root/scripts/update-key.pub")" ]]; then
-  echo 'The Sparkle signing key must match the installed update key.' >&2
-  exit 1
-fi
+
 folder="$root/build/release/$version"
-rm -rf "$folder"
+if (( direct )); then folder="$folder-direct"; fi
 mkdir -p "$folder"
-cp "${images[@]}" "$folder/"
+assets=()
+for image in "${images[@]}"; do
+  copy="$folder/$(basename "$image")"
+  cp "$image" "$copy"
+  if [[ "$format" == zip ]]; then
+    python3 "$root/devutils/xcode_notary.py" "$copy" --verify
+    if [[ "${YOZORA_UPLOAD:-1}" == 1 ]]; then
+      expected="$revision $(shasum -a 256 "$copy" | cut -d' ' -f1)"
+      [[ -f "$image.receipt" && "$(cat "$image.receipt")" == "$expected" ]] ||
+        { echo "ZIP receipt does not match the archive or browser commit." >&2; exit 1; }
+    fi
+  elif [[ "${YOZORA_UPLOAD:-1}" == 1 ]]; then
+    codesign --verify --strict "$copy"
+    xcrun stapler validate "$copy"
+    hdiutil verify -quiet "$copy"
+  fi
+  assets+=("$copy")
+done
 
-"$sparkle/bin/generate_appcast" \
-  --download-url-prefix "${YOZORA_DOWNLOAD_FROM:-https://github.com/$repo/releases/download/$tag/}" \
-  "$folder"
-[[ -f "$folder/appcast.xml" ]] || { echo "No feed was written to $folder" >&2; exit 1; }
+if (( ! direct )); then
+  sparkle="$("$root/scripts/sparkle.sh")"
+  account="${YOZORA_SPARKLE_ACCOUNT:-ed25519}"
+  if [[ "$("$sparkle/bin/generate_keys" --account "$account" -p)" != "$(tr -d '[:space:]' < "$root/scripts/update-key.pub")" ]]; then
+    echo 'The Sparkle signing key must match the installed update key.' >&2
+    exit 1
+  fi
+  prefix="${YOZORA_DOWNLOAD_FROM:-https://github.com/$repo/releases/download/$tag/}"
+  # Always generate the feed from just the validated assets for this run.
+  staging="$(mktemp -d "$folder/.feed.XXXXXXXX")"
+  trap 'rm -rf "$staging"' EXIT
+  cp "${assets[@]}" "$staging/"
+  "$sparkle/bin/generate_appcast" --account "$account" --download-url-prefix "$prefix" "$staging"
+  xcrun swift "$root/scripts/verify-feed.swift" "$root/scripts/update-key.pub" \
+    "$staging/appcast.xml" "$version" "$prefix" "${assets[@]}"
+  mv "$staging/appcast.xml" "$folder/appcast.xml"
+  assets+=("$folder/appcast.xml")
+fi
 
-echo "Feed and disk image: $folder"
+echo "Verified release files in $folder"
 if [[ "${YOZORA_UPLOAD:-1}" == 1 ]]; then
-  gh release create "$tag" --repo "$repo" --target "$revision" --draft --title "Yozora $version (Chromium $chromium)" \
-    --generate-notes "$folder"/*.dmg "$folder/appcast.xml"
+  extra=(--generate-notes)
+  if [[ -n "${YOZORA_RELEASE_NOTES:-}" ]]; then
+    extra=(--notes-file "$YOZORA_RELEASE_NOTES")
+  elif (( direct )); then
+    extra=(--notes "Apple-notarized manual download for macOS. This build is not on the automatic update feed.")
+  fi
+  gh release create "$tag" --repo "$repo" --target "$revision" --draft --latest=false \
+    --title "Yozora $version (Chromium $chromium)" "${extra[@]}" "${assets[@]}"
 fi

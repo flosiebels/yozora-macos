@@ -31,7 +31,9 @@
 #   YOZORA_NOTARY_PROFILE  the keychain profile notarytool signs in with
 #                          (`xcrun notarytool store-credentials`). Without it,
 #                          "yozora-notary". No credentials are kept here.
-#   YOZORA_NOTARIZE=0      sign, but send nothing to Apple.
+#   YOZORA_NOTARIZE=0      sign, but skip notarization for a local test.
+#   YOZORA_NOTARIZER=xcode use the signed-in Xcode team for notarization.
+#                          Return a ZIP with a stapled app in place of a DMG.
 #
 # Passkeys kept on this Mac and used with Touch ID need one more thing: a
 # provisioning profile, scripts/Yozora.provisionprofile. The browser keeps
@@ -44,8 +46,8 @@
 # certificate the app is signed with. The file is not kept in the repository;
 # it can be downloaded there again at any time. Its team must be the one the browser
 # was built with (MAC_TEAM_ID in chrome/app/theme/chromium/BRANDING). Without
-# the file, or signed ad hoc, the app is signed without the group, and a site
-# that asks for a passkey is told that this device cannot be used.
+# the file the script checks Xcode's installed profiles. Only local test
+# packages may omit the passkey entitlement.
 #
 #   YOZORA_PROVISIONING_PROFILE  another place for that file.
 #
@@ -56,6 +58,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 core="${YOZORA_CORE:-$root/yozora}"
+export PATH="$root/build/venv/bin:$PATH"
 built="${1:-$root/build/src/out/Release/Yozora.app}"
 [[ -d "$built" ]] || { echo "No app at $built: build the release configuration first." >&2; exit 1; }
 
@@ -65,27 +68,35 @@ app="$stage/$name.app"
 entitlements="$root/entitlements"
 
 identity="${YOZORA_SIGN_IDENTITY:-}"
-if [[ -z "$identity" ]]; then
-  found="$(security find-identity -v -p codesigning | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "Developer ID Application: .*/\1/p')"
-  if [[ "$(wc -l <<< "$found" | tr -d ' ')" != 1 || -z "$found" ]]; then
-    echo "Expected one Developer ID Application certificate in the keychain." >&2
-    echo "Name the one to use with YOZORA_SIGN_IDENTITY, or sign ad hoc with YOZORA_SIGN_IDENTITY=-" >&2
-    exit 1
-  fi
-  identity="$found"
-fi
 ad_hoc=0
 [[ "$identity" == "-" ]] && ad_hoc=1
 notarize="${YOZORA_NOTARIZE:-1}"
 (( ad_hoc )) && notarize=0
+notarizer="${YOZORA_NOTARIZER:-notarytool}"
+[[ "$notarizer" == notarytool || "$notarizer" == xcode ]] ||
+  { echo "YOZORA_NOTARIZER must be notarytool or xcode" >&2; exit 1; }
 profile="${YOZORA_NOTARY_PROFILE:-yozora-notary}"
 updates="${YOZORA_UPDATES:-1}"
 (( ad_hoc )) && updates=0
 [[ -f "$root/scripts/update-key.pub" ]] || updates=0
-provisioning="${YOZORA_PROVISIONING_PROFILE:-$root/scripts/Yozora.provisionprofile}"
-passkeys=1
-(( ad_hoc )) && passkeys=0
-[[ -f "$provisioning" ]] || passkeys=0
+provisioning=""
+passkeys=0
+if (( ! ad_hoc )); then
+  # A renewed Developer ID has the same name as its predecessor. Match the
+  # certificate in the signed profile before copying or signing the bundle.
+  if (( notarize )); then
+    signing="$(python3 "$root/devutils/signing.py")"
+  else
+    signing="$(python3 "$root/devutils/signing.py" --optional)"
+  fi
+  identity="$(printf '%s\n' "$signing" | sed -n '1p')"
+  provisioning="$(printf '%s\n' "$signing" | sed -n '2p')"
+  [[ -f "$provisioning" ]] && passkeys=1
+  if (( notarize && (! updates || ! passkeys) )); then
+    echo 'Distribution requires passkeys and the existing update feed.' >&2
+    exit 1
+  fi
+fi
 # Where an installed browser asks for newer versions: a file of the newest
 # release, which scripts/release.sh uploads with it.
 feed="https://github.com/${YOZORA_REPO:-flosiebels/yozora}/releases/latest/download/appcast.xml"
@@ -266,6 +277,11 @@ if (( ! ad_hoc )); then
     grep -q '^Timestamp=' <<< "$details" ||
       { echo "$signed has no signing timestamp" >&2; exit 1; }
   done
+fi
+
+if (( notarize )) && [[ "$notarizer" == xcode ]]; then
+  echo "==> notarize via the Xcode developer team"
+  exec python3 "$root/devutils/xcode_notary.py" "$app" --submit
 fi
 
 if (( notarize )); then
