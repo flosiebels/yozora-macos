@@ -8,6 +8,8 @@
 #
 #   setup      a Python environment for the build tools (they need 3.13 or older)
 #   fetch      the Chromium source at the version ungoogled-chromium is on
+#   remote-check   prepare and verify source on a trusted Linux SSH host
+#   remote-source  import that source instead of fetch deps patch
 #   deps       what Yozora adds to that source from elsewhere (uBlock Origin)
 #   patch      prune binaries, apply the patches, substitute domains
 #   mount      sync Yozora source files after editing the core checkout
@@ -67,7 +69,7 @@ arch=arm64
 sdk=""
 
 usage() {
-  sed -n '3,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '3,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -119,6 +121,14 @@ stage_setup() {
   [[ -n "$python" ]] || { echo "Python 3.11 to 3.13 is needed (brew install python@3.13)." >&2; exit 1; }
   "$python" -m venv "$root/build/venv"
   "$root/build/venv/bin/pip" install --quiet PySocks httplib2
+}
+
+stage_remote_check() {
+  python3 "$root/devutils/remote_prepare.py" --arch "$arch"
+}
+
+stage_remote_source() {
+  python3 "$root/devutils/remote_prepare.py" --arch "$arch" --output "$src"
 }
 
 stage_fetch() {
@@ -394,6 +404,8 @@ run_stage() {
   local name="$1"
   echo "==> $name ($mode, $arch)"
   case "$name" in
+    remote-check) stage_remote_check ;;
+    remote-source) stage_remote_source ;;
     setup | fetch | deps | upstream | patch | mount | finish | icon | ui | toolchain | configure | check | compare | compile | run | package) "stage_$name" ;;
     *) echo "Unknown stage: $name" >&2; exit 2 ;;
   esac
