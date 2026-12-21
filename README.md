@@ -8,13 +8,14 @@ branding and the ungoogled-chromium pin.
 ## Get started
 
 Use macOS on Apple Silicon with Xcode and Metal tools. Install a supported
-macOS SDK, Python 3.11–3.13, Ninja, Node 24 with npm, Go, esbuild, and GNU
+macOS SDK, Python 3.11–3.13, Ninja, Node 24 with npm, Go, and GNU
 coreutils. Run `git submodule update --init --recursive` after cloning or
 changing branches. The working directory for these commands is this repository.
 
 ```sh
-./build.sh setup fetch deps patch icon ui toolchain
+./build.sh setup fetch deps patch icon toolchain
 ./build.sh -m dev configure
+./build.sh -m dev check
 ./build.sh -m dev compile
 ./build.sh -m dev run
 ```
@@ -28,6 +29,13 @@ You can set `YOZORA_BUILD_JOBS` to a positive integer to override the
 memory-based Ninja limit. Signing and publishing are separate manual operations.
 See [packaging](scripts/package.sh) and [draft releases](scripts/release.sh).
 
+The browser UI is compiled by GN. The platform lockfile installs the host
+TypeScript compiler and esbuild versions used by Chromium and DevTools under
+`build/web-tools/`. The `check` stage builds the production window controls,
+native test suite, WebUI resources, and integration objects. It also checks
+the GN header dependencies. To smoke-test a complete release build, run
+`node yozora/yozora/check.mjs build/src/out/Release/Yozora.app`.
+
 ## Source changes
 
 Edit new files directly in `yozora/chromium/` and sync with `./build.sh mount`.
@@ -37,7 +45,7 @@ Install quilt first. `./build.sh quilt` forwards remaining arguments in the
 Chromium tree. For example, run `./build.sh quilt new yozora/my-change.patch`,
 `./build.sh quilt add chrome/browser/example.cc`, edit the file in `build/src`
 and run `./build.sh quilt refresh`. Validate with `./yozora/dev validate`.
-Finish with `./build.sh finish icon ui toolchain configure` once the patches are
+Finish with `./build.sh finish icon toolchain configure` once the patches are
 ready. Domain rewrites and branding happen after quilt to keep the patches clean.
 
 To work against a separate core checkout, set `YOZORA_CORE` to its absolute

@@ -100,6 +100,9 @@ yozora_version="$(tr -d '[:space:]' < "$core/yozora/version.txt")"
 [[ "$yozora_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
   { echo "yozora/yozora/version.txt must hold three numbers, like 0.1.0" >&2; exit 1; }
 chromium_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+expected="$(tr -d '[:space:]' < "$core/ungoogled-chromium/chromium_version.txt")"
+[[ "$chromium_version" == "$expected" ]] ||
+  { echo "The built Chromium version $chromium_version differs from $expected." >&2; exit 1; }
 /usr/libexec/PlistBuddy \
   -c "Add :ChromiumVersion string $chromium_version" \
   -c "Set :CFBundleShortVersionString $yozora_version" \
@@ -305,6 +308,9 @@ fi
 if (( notarize )); then
   xcrun notarytool submit --wait --keychain-profile "$profile" "$image" > /dev/null
   xcrun stapler staple "$image"
+  xcrun stapler validate "$image"
+  codesign --verify --strict "$image"
+  hdiutil verify -quiet "$image"
 fi
 
 echo "Version:    $yozora_version (Chromium $chromium_version)"

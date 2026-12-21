@@ -15,10 +15,11 @@
 #   quilt      pass remaining arguments to quilt in that checkout
 #   finish     brand a tree after applying its patch series with quilt
 #   icon       put Yozora's icon into the source
-#   ui         build Yozora's interface (yozora/ui) and put it into the source
+#   ui         alias for mount, the pages now build with Chromium
 #   toolchain  the compiler, Rust and Node the build uses
 #   configure  write the build flags and generate the build files
-#   compile    build the browser; can be run again after it stops for any reason
+#   check      compile the native UI objects and run workspace tests
+#   compile    build the browser and resume any previous work
 #   all        every stage above, in order
 #
 # And two that are not part of `all`:
@@ -40,7 +41,7 @@
 # both can exist side by side.
 #
 # The compile stage runs one Ninja job per 8 GiB of memory, at least one.
-# To resume with a single job, run YOZORA_BUILD_JOBS=1 ././build.sh -m release compile
+# To resume with a single job, run YOZORA_BUILD_JOBS=1 ./build.sh -m release compile
 #
 # Upstream builds with the macOS SDK of the Xcode its CI uses. With a newer
 # Xcode installed, pass that older SDK with -s.
@@ -65,7 +66,7 @@ arch=arm64
 sdk=""
 
 usage() {
-  sed -n '3,5p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '3,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -223,40 +224,9 @@ finalize_sources() {
   python3 -I "$source_repo/yozora/rename-strings.py" "$src"
 }
 
-# Yozora's interface is in yozora/ui: the pages the browser draws its window
-# with, written in TypeScript and React. This builds it and puts what was
-# built into the resource directory. Generated resources are never patched.
+# Pages are regular GN resources. Keep the old stage name for existing commands.
 stage_ui() {
-  local ui="$source_repo/yozora/ui"
-  local built="$ui/dist"
-  local target="$src/chrome/browser/resources/yozora_shell"
-  [[ -d "$target" ]] || { echo "Run the patch stage first: $target is not there." >&2; exit 1; }
-  # Exactly the packages the lock file names, again whenever it changes.
-  if [[ ! -f "$ui/node_modules/.package-lock.json" ||
-    "$ui/package-lock.json" -nt "$ui/node_modules/.package-lock.json" ]]; then
-    npm ci --prefix "$ui" --no-audit --no-fund
-  fi
-  npm run --prefix "$ui" --silent build
-  # The four pages: the shell under the web page, the overlay over it, the
-  # scrim between a page and a peek over it, and the page that is shown in a
-  # tab for what is Yozora's own to show there. And what Yozora runs in a
-  # web page: the browser keeps these scripts and runs one when the shell
-  # asks for it by name.
-  local files=() page file
-  for page in shell overlay scrim tab; do
-    files+=("$page.html" "$page.js" "$page.css")
-    # The browser's pages allow no script written into the page itself.
-    if grep -q '<script[^>]*>[^<]' "$built/$page.html"; then
-      echo "$page.html has a script written into it; the browser would refuse it." >&2
-      exit 1
-    fi
-  done
-  files+=(page-readable.js page-reader.js page-pip.js)
-  for file in "${files[@]}"; do
-    [[ -f "$built/$file" ]] || { echo "The interface's build left no $file" >&2; exit 1; }
-    # Only what changed, so that the compile after it has only that to do.
-    cmp -s "$built/$file" "$target/$file" || cp "$built/$file" "$target/$file"
-  done
+  stage_mount
 }
 
 # The app's icon, and the logo on the browser's own pages. Chromium's build
@@ -350,6 +320,26 @@ stage_configure() {
   "./$out/gn" gen "$out" --fail-on-unused-args --threads=3
 }
 
+stage_check() {
+  stage_mount
+  cd "$src"
+  "./$out/gn" check "$out" '//chrome/browser/ui/yozora:*' --threads=3
+  "./$out/gn" check "$out" '//chrome/browser/ui/webui/yozora:*' --threads=3
+  python3 "$root/devutils/run_ninja.py" -C "$out" \
+    yozora_state_tests yozora_frame_preview chrome/browser/resources/yozora_shell:resources \
+    obj/chrome/browser/ui/yozora/impl/{workspace,workspace_profile}.o \
+    obj/chrome/browser/ui/webui/yozora/impl/{yozora_ui,yozora_page_handler,yozora_profiles,yozora_shell_host}.o \
+    obj/chrome/browser/ui/webui/yozora/impl/window_{controller,commands,search,services,board,menus}.o \
+    obj/chrome/browser/ui/views/frame/yozora/yozora_{overlay_view,page_view,peek_view,scrim_view,shell_view,window_controls_mac}.o \
+    obj/chrome/browser/ui/views/frame/browser_view/browser_view.o \
+    obj/chrome/browser/ui/views/frame/browser_frame_view_mac/browser_frame_view_mac.o \
+    obj/chrome/browser/ui/webui/configs/chrome_web_ui_configs.o \
+    obj/chrome/browser/chrome_browser_interface_binders_webui_parts_desktop/chrome_browser_interface_binders_webui_parts_desktop.o \
+    obj/chrome/browser/ui/browser_command_controller_impl/browser_command_controller.o \
+    obj/chrome/browser/core/app_controller_mac.o
+  "./$out/yozora_state_tests"
+}
+
 stage_compile() {
   stage_mount
   cd "$src"
@@ -392,7 +382,7 @@ run_stage() {
   local name="$1"
   echo "==> $name ($mode, $arch)"
   case "$name" in
-    setup | fetch | deps | upstream | patch | mount | finish | icon | ui | toolchain | configure | compile | run | package) "stage_$name" ;;
+    setup | fetch | deps | upstream | patch | mount | finish | icon | ui | toolchain | configure | check | compile | run | package) "stage_$name" ;;
     *) echo "Unknown stage: $name" >&2; exit 2 ;;
   esac
 }
@@ -403,7 +393,7 @@ if [[ "$1" == quilt ]]; then
 fi
 for stage in "$@"; do
   if [[ "$stage" == all ]]; then
-    for each in setup fetch deps patch icon ui toolchain configure compile; do run_stage "$each"; done
+    for each in setup fetch deps patch icon toolchain configure compile; do run_stage "$each"; done
   else
     run_stage "$stage"
   fi

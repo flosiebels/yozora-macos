@@ -23,6 +23,8 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 core="${YOZORA_CORE:-$root/yozora}"
 repo="${YOZORA_REPO:-flosiebels/yozora}"
 version="$(tr -d '[:space:]' < "$core/yozora/version.txt")"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+  { echo 'Expected a three-part Yozora version.' >&2; exit 1; }
 tag="v$version"
 chromium="$(tr -d '[:space:]' < "$core/ungoogled-chromium/chromium_version.txt")"
 
@@ -30,7 +32,22 @@ images=("$root/build/Yozora-$version-"*.dmg)
 [[ -f "${images[0]}" ]] ||
   { echo "No disk image of $version in build: run ./build.sh -m release package." >&2; exit 1; }
 
+if [[ "${YOZORA_UPLOAD:-1}" == 1 ]]; then
+  # The release repo and its default branch can be different from the
+  # platform checkout. Anchor the draft to the exact browser revision.
+  revision="$(git -C "$core" rev-parse --verify HEAD)"
+  git -C "$core" diff --quiet HEAD -- ||
+    { echo "Commit the browser source before uploading a release." >&2; exit 1; }
+  for image in "${images[@]}"; do
+    codesign --verify --strict "$image"
+    xcrun stapler validate "$image"
+  done
+fi
 sparkle="$("$root/scripts/sparkle.sh")"
+if [[ "$("$sparkle/bin/generate_keys" -p)" != "$(tr -d '[:space:]' < "$root/scripts/update-key.pub")" ]]; then
+  echo 'The Sparkle signing key must match the installed update key.' >&2
+  exit 1
+fi
 folder="$root/build/release/$version"
 rm -rf "$folder"
 mkdir -p "$folder"
@@ -43,6 +60,6 @@ cp "${images[@]}" "$folder/"
 
 echo "Feed and disk image: $folder"
 if [[ "${YOZORA_UPLOAD:-1}" == 1 ]]; then
-  gh release create "$tag" --repo "$repo" --draft --title "Yozora $version (Chromium $chromium)" \
+  gh release create "$tag" --repo "$repo" --target "$revision" --draft --title "Yozora $version (Chromium $chromium)" \
     --generate-notes "$folder"/*.dmg "$folder/appcast.xml"
 fi
