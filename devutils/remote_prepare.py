@@ -16,7 +16,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SSH = ("ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
        "-o", "UpdateHostKeys=no", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
-       "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=10")
+       "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=10",
+       "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3")
 
 
 def check_host(host):
@@ -62,6 +63,20 @@ def expect_empty(dest):
         raise ValueError(f"{dest} already exists. Use a fresh checkout to import sources.")
 
 
+def unpack(archive, src):
+    # bsdtar rejects paths containing .. and extraction through symlinks.
+    # Check the final links too. The Chromium tree has internal symlinks.
+    subprocess.run(["tar", "-xzf", archive, "-C", src, "--no-same-owner",
+                    "--no-same-permissions"], check=True)
+    links = subprocess.check_output(["find", src, "-type", "l", "-print0"])
+    for name in links.split(b"\0"):
+        if not name:
+            continue
+        link = Path(os.fsdecode(name))
+        if link.readlink().is_absolute() or not link.resolve().is_relative_to(src):
+            raise ValueError(f"Source symlink leaves the checkout: {link}")
+
+
 def run(host, arch, core, dest):
     host = check_host(host)
     if dest is not None:
@@ -77,15 +92,22 @@ def run(host, arch, core, dest):
                    input=script.read_bytes(), check=True)
     if dest is None:
         return
-    remote = f"{host}:.cache/yozora-macos/{platform}-{engine}-{arch}/"
+    remote = f".cache/yozora-macos/{platform}-{engine}-{arch}"
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".yozora-transfer-") as tmp:
         src = Path(tmp).resolve() / "src"
         src.mkdir()
         # Copy into a fresh directory. Leave the user's current source,
         # build, profiles and signing materials alone, even on failure.
-        subprocess.run(["rsync", "-rltpz", "--safe-links", "-e", shlex.join(SSH),
-                        remote, str(src) + "/"], check=True)
+        # A fresh checkout needs no rsync deltas. One archive also avoids a
+        # stalled transfer with the openrsync shipped by macOS.
+        archive = src.parent / "source.tar.gz"
+        print(f"Downloading prepared Chromium source from {host}", flush=True)
+        command = shlex.join(["tar", "-I", "gzip -1", "-cf", "-", "-C", remote, "."])
+        with archive.open("xb") as stream:
+            subprocess.run([*SSH, host, command], stdout=stream, check=True)
+        print(f"Extracting {archive.stat().st_size:,} bytes", flush=True)
+        unpack(archive, src)
         if revision(core) != engine or revision(ROOT) != platform:
             raise ValueError("The checkout changed during the transfer")
         verify(src, core)

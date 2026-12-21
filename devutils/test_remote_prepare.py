@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -29,6 +30,25 @@ class RemoteSourceTest(unittest.TestCase):
         (self.src / ".yozora-sources.json").write_text(json.dumps({
             "example.cc": hashlib.sha256(b"source").hexdigest()
         }))
+
+    def test_source_transfer_includes_dotfiles_and_internal_links(self):
+        (self.src / "version").symlink_to("chrome/VERSION")
+        archive = self.root / "source.tar.gz"
+        subprocess.run(["tar", "-czf", archive, "-C", self.src, "."], check=True)
+        dest = self.root / "dest"
+        dest.mkdir()
+        remote.unpack(archive, dest)
+        remote.verify(dest, self.core)
+        self.assertEqual((dest / "version").resolve(), dest / "chrome/VERSION")
+
+    def test_source_transfer_rejects_external_links(self):
+        (self.src / "browser").symlink_to("../browser")
+        archive = self.root / "source.tar.gz"
+        subprocess.run(["tar", "-czf", archive, "-C", self.src, "."], check=True)
+        dest = self.root / "dest"
+        dest.mkdir()
+        with self.assertRaisesRegex(ValueError, "symlink leaves"):
+            remote.unpack(archive, dest)
 
     def test_only_hosts_and_ssh_aliases(self):
         for host in ("build-node", "builder@build-host.example.org", "192.0.2.14"):
