@@ -351,8 +351,8 @@ stage_check() {
   python3 "$root/devutils/run_ninja.py" -C "$out" \
     yozora_state_tests yozora_frame_preview chrome/browser/resources/yozora_shell:resources \
     obj/chrome/browser/ui/yozora/impl/{workspace,workspace_profile}.o \
-    obj/chrome/browser/ui/webui/yozora/impl/{yozora_ui,yozora_page_handler,yozora_profiles,yozora_shell_host}.o \
-    obj/chrome/browser/ui/webui/yozora/impl/window_{controller,commands,search,services,board,menus}.o \
+    obj/chrome/browser/ui/webui/yozora/impl/{yozora_ui,yozora_page_handler,yozora_profiles,yozora_shell_host,yozora_updater_mac}.o \
+    obj/chrome/browser/ui/webui/yozora/impl/window_{controller,commands,search,services,board,menus,spaces}.o \
     obj/chrome/browser/ui/views/frame/yozora/yozora_{overlay_view,page_view,peek_view,scrim_view,shell_view,window_controls_mac}.o \
     obj/chrome/browser/ui/views/frame/browser_view/browser_view.o \
     obj/chrome/browser/ui/views/frame/browser_frame_view_mac/browser_frame_view_mac.o \
