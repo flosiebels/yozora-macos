@@ -4,7 +4,7 @@
 #
 #   scripts/release.sh
 #
-# With no argument, sign the update with the existing Sparkle key and
+# With no argument, sign the update with the configured Sparkle key and
 # include its verified feed in the draft. The feed address uses GitHub's
 # latest release. Publish only after verifying the draft and assets.
 #
@@ -13,11 +13,13 @@
 # This explicit mode prepares a standalone, Apple-notarized ZIP download.
 # It never generates a feed, signs an update or marks a release as latest.
 # Keep --latest=false when publishing a direct download to preserve the
-# existing update feed. Restore the original key to offer automatic updates.
+# existing update feed. Use the signed feed mode for automatic updates.
 #
 #   YOZORA_ASSET_FORMAT   dmg (default) or zip
 #   YOZORA_RELEASE_NOTES  a file to use instead of generated notes
 #   YOZORA_SPARKLE_ACCOUNT  named Sparkle account (default ed25519)
+#   YOZORA_UPDATE_SIGNATURE  file containing a detached base64 Ed25519
+#                            signature for a single notarized arm64 ZIP
 #   YOZORA_REPO           the repository to release in. Without it,
 #                         flosiebels/yozora.
 #   YOZORA_DOWNLOAD_FROM  where the feed says the disk image is. Without it,
@@ -47,6 +49,11 @@ format="${YOZORA_ASSET_FORMAT:-dmg}"
 (( direct )) && format=zip
 [[ "$format" == dmg || "$format" == zip ]] ||
   { echo "Unsupported release format" >&2; exit 2; }
+signature="${YOZORA_UPDATE_SIGNATURE:-}"
+if [[ -n "$signature" ]]; then
+  [[ "$format" == zip && "$direct" == 0 && -z "${YOZORA_SPARKLE_ACCOUNT:-}" && -f "$signature" ]] ||
+    { echo "Use a detached signature only for a ZIP update without a Keychain account." >&2; exit 2; }
+fi
 
 images=("$root/build/Yozora-$version-"*."$format")
 [[ -f "${images[0]}" ]] ||
@@ -82,18 +89,20 @@ for image in "${images[@]}"; do
 done
 
 if (( ! direct )); then
-  sparkle="$("$root/scripts/sparkle.sh")"
-  account="${YOZORA_SPARKLE_ACCOUNT:-ed25519}"
-  if [[ "$("$sparkle/bin/generate_keys" --account "$account" -p)" != "$(tr -d '[:space:]' < "$root/scripts/update-key.pub")" ]]; then
-    echo 'The Sparkle signing key must match the installed update key.' >&2
-    exit 1
-  fi
   prefix="${YOZORA_DOWNLOAD_FROM:-https://github.com/$repo/releases/download/$tag/}"
   # Always generate the feed from just the validated assets for this run.
   staging="$(mktemp -d "$folder/.feed.XXXXXXXX")"
   trap 'rm -rf "$staging"' EXIT
-  cp "${assets[@]}" "$staging/"
-  "$sparkle/bin/generate_appcast" --account "$account" --download-url-prefix "$prefix" "$staging"
+  if [[ -n "$signature" ]]; then
+    (( ${#assets[@]} == 1 )) || { echo "Expected one signed ZIP." >&2; exit 1; }
+    python3 "$root/devutils/appcast.py" "${assets[0]}" "$signature" "$version" "$prefix" "$staging/appcast.xml"
+  else
+    sparkle="$("$root/scripts/sparkle.sh")"
+    account="${YOZORA_SPARKLE_ACCOUNT:-ed25519}"
+    cp "${assets[@]}" "$staging/"
+    "$sparkle/bin/generate_appcast" --account "$account" --download-url-prefix "$prefix" "$staging"
+  fi
+  # In both modes verify the actual download against the app's public key.
   xcrun swift "$root/scripts/verify-feed.swift" "$root/scripts/update-key.pub" \
     "$staging/appcast.xml" "$version" "$prefix" "${assets[@]}"
   mv "$staging/appcast.xml" "$folder/appcast.xml"

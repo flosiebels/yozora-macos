@@ -23,6 +23,7 @@ func check() throws {
     let namespace = "http://www.andymatuschak.org/xml-namespaces/sparkle"
     guard let bytes = Data(base64Encoded: key), let root = doc.rootElement(),
           root.name == "rss", root.resolveNamespace(forName: "sparkle:version")?.stringValue == namespace,
+          root.elements(forName: "channel").count == 1,
           let channel = root.elements(forName: "channel").first else {
         require(false, "Invalid update key or appcast format")
         return
@@ -47,13 +48,17 @@ func check() throws {
             return
         }
         let url = URL(fileURLWithPath: file)
+        if url.lastPathComponent.hasSuffix("-arm64.zip") {
+            require(field("hardwareRequirements") == "arm64" && field("minimumSystemVersion")?.isEmpty == false,
+                    "Unexpected platform requirements for the arm64 update")
+        }
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         require(attr("length") == String(data.count) && data.count > 0, "Incorrect archive size")
         require(publicKey.isValidSignature(signature, for: data), "Invalid Sparkle update signature")
         remaining.remove(file)
         print("Verified \(url.lastPathComponent) against the pinned Sparkle key and update URL.")
     }
-    require(remaining.isEmpty, "A archive is missing from the appcast")
+    require(remaining.isEmpty, "An archive is missing from the appcast")
 }
 
 do {

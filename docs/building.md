@@ -3,8 +3,8 @@
 Use an Apple silicon Mac with Xcode, the Metal toolchain, a compatible macOS
 SDK, Python 3.11–3.13, Ninja, Node.js 24 with npm, Go and GNU coreutils.
 
-From a checkout of this repository, initialize the browser and its dependencies.
-Use a full Git checkout if you plan to run visual comparisons.
+Start in a fresh checkout. The `fetch` stage replaces `build/src`.
+Use a full Git checkout for visual comparisons.
 
 ```sh
 git submodule update --init --recursive
@@ -13,9 +13,9 @@ git submodule update --init --recursive
 ./build.sh -m dev run
 ```
 
-The development app uses a separate browser profile. To resume an interrupted
-compilation, run `./build.sh -m dev compile`. Run `./build.sh -h` for available
-stages and options.
+Development builds use a separate profile with a mock Keychain by default.
+Use test accounts only. To resume a build, run `./build.sh -m dev compile`.
+Run `./build.sh -h` for available stages and options.
 
 ## Editing the browser
 
