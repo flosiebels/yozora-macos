@@ -1,0 +1,9 @@
+{
+  "name": "yozora-chromium-web-tools",
+  "private": true,
+  "description": "Pinned host tools for the Chromium and DevTools GN rules",
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}
