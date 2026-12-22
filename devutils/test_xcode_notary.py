@@ -20,6 +20,23 @@ class XcodeNotaryTest(unittest.TestCase):
     @patch.object(notary, "invoke")
     @patch.object(subprocess, "run")
     @patch.object(notary.time, "sleep")
+    def test_resumes_xcode_processing_without_reuploading(self, delay, run, invoke):
+        (self.root / "submitted").touch()
+        run.side_effect = [
+            subprocess.CompletedProcess(
+                [], 70, "** EXPORT FAILED **",
+                'error: Archive "Yozora.xcarchive" is processing and not ready for distribution.'),
+            subprocess.CompletedProcess([], 0, "** EXPORT SUCCEEDED **", ""),
+        ]
+        self.assertEqual(notary.submit(self.archive, self.options),
+                         self.root / "notarized/Yozora.app")
+        invoke.assert_not_called()
+        self.assertEqual(run.call_count, 2)
+        delay.assert_called_once_with(30)
+
+    @patch.object(notary, "invoke")
+    @patch.object(subprocess, "run")
+    @patch.object(notary.time, "sleep")
     def test_waits_for_processing_and_submits_once(self, delay, run, invoke):
         run.side_effect = [
             subprocess.CompletedProcess([], 70, "", "Notarization in progress"),

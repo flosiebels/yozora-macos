@@ -140,7 +140,8 @@ def submit(archive, options):
         message = proc.stderr + proc.stdout
         if not any(term in message.lower() for term in
                    ("in progress", "still processing", "not yet", "currently processing",
-                    "has not completed", "hasn't finished", "pending")):
+                    "has not completed", "hasn't finished", "pending",
+                    "is processing and not ready for distribution")):
             sys.stderr.write(message)
             raise ValueError("Notarized export failed. The submitted archive is preserved.")
         print(f"Waiting for Apple to finish processing ({attempt + 1}/60).", flush=True)
